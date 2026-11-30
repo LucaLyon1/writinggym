@@ -16,6 +16,41 @@ export function paywallFeatureFromPath(pathname: string | null | undefined): str
 }
 
 /**
+ * Routes where FreeUserGate does not render, even for a free (lapsed-trial)
+ * user: auth and checkout flows, plus drills, which stay free for everyone.
+ */
+export function isFreeUserGateExcludedPath(pathname: string | null | undefined): boolean {
+  const path = pathname ?? ''
+  return (
+    path.startsWith('/pricing') ||
+    path.startsWith('/checkout') ||
+    path.startsWith('/login') ||
+    path.startsWith('/signup') ||
+    path === '/' ||
+    path.startsWith('/drills')
+  )
+}
+
+/**
+ * Whether this overlay should send the canonical `paywall_shown` event.
+ *
+ * After a trial ends, both FreeUserGate and PostTrialPaywall mount on gated
+ * routes such as /profile, /exercises and /extract. The gate sits on top
+ * (z-index 9999 vs 1100), so only it should fire. The post-trial paywall
+ * still fires on routes where the gate is hidden, such as home and drills.
+ * Each event keeps its existing properties (source, pathname, feature, …).
+ */
+export function shouldCapturePaywallShown(
+  source: PaywallSource,
+  pathname: string | null | undefined,
+): boolean {
+  if (source === 'post_trial_paywall' && !isFreeUserGateExcludedPath(pathname)) {
+    return false
+  }
+  return true
+}
+
+/**
  * Whop's legacy checkout returned `?receipt=pay_…`; Whop Elements returns
  * `?receipt_id=pay_…&payment_id=pay_…`. Accept all three so the checkout
  * complete page can reconcile the purchase either way.
