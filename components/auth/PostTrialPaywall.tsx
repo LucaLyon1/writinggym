@@ -12,7 +12,7 @@ import {
   formatUsd,
   yearlyToMonthlyUsd,
 } from '@/lib/black-friday'
-import { paywallFeatureFromPath } from '@/lib/paywall-analytics'
+import { paywallFeatureFromPath, shouldCapturePaywallShown } from '@/lib/paywall-analytics'
 
 interface Props {
   show: boolean
@@ -67,6 +67,7 @@ export function PostTrialPaywall({ show, blackFriday = false }: Props) {
 
   useEffect(() => {
     if (!visible) return
+    if (!shouldCapturePaywallShown('post_trial_paywall', pathname)) return
     posthog.capture('paywall_shown', {
       source: 'post_trial_paywall',
       pathname,

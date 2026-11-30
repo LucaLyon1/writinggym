@@ -6,7 +6,7 @@ import posthog from 'posthog-js'
 import { PricingPlans } from '@/components/checkout/PricingPlans'
 import { BlackFridayBanner } from '@/components/BlackFridayBanner'
 import { logout } from '@/app/actions/auth'
-import { paywallFeatureFromPath } from '@/lib/paywall-analytics'
+import { isFreeUserGateExcludedPath, paywallFeatureFromPath, shouldCapturePaywallShown } from '@/lib/paywall-analytics'
 
 interface FreeUserGateProps {
   isFreeUser: boolean
@@ -17,15 +17,8 @@ interface FreeUserGateProps {
 export function FreeUserGate({ isFreeUser, blackFriday = false }: FreeUserGateProps) {
   const pathname = usePathname()
 
-  const isExcluded =
-    !isFreeUser ||
-    pathname.startsWith('/pricing') ||
-    pathname.startsWith('/checkout') ||
-    pathname.startsWith('/login') ||
-    pathname.startsWith('/signup') ||
-    // Drills (the home page) are free for everyone.
-    pathname === '/' ||
-    pathname.startsWith('/drills')
+  // Drills (the home page) stay free for everyone; see isFreeUserGateExcludedPath.
+  const isExcluded = !isFreeUser || isFreeUserGateExcludedPath(pathname)
 
   useEffect(() => {
     if (isExcluded) {
@@ -43,7 +36,9 @@ export function FreeUserGate({ isFreeUser, blackFriday = false }: FreeUserGatePr
       }
       // `paywall_shown` is the canonical funnel step; `free_user_gate_shown`
       // stays for existing insights (same dual-capture pattern as checkout).
-      posthog.capture('paywall_shown', properties)
+      if (shouldCapturePaywallShown('free_user_gate', pathname)) {
+        posthog.capture('paywall_shown', properties)
+      }
       posthog.capture('free_user_gate_shown', properties)
     }
     return () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { paywallFeatureFromPath, whopReceiptIdFromParams } from './paywall-analytics.ts'
+import { isFreeUserGateExcludedPath, paywallFeatureFromPath, shouldCapturePaywallShown, whopReceiptIdFromParams } from './paywall-analytics.ts'
 
 test('paywallFeatureFromPath uses the first path segment', () => {
   assert.equal(paywallFeatureFromPath('/extract/woolf-dalloway-open'), 'extract')
@@ -24,4 +24,31 @@ test('whopReceiptIdFromParams ignores missing or malformed ids', () => {
   assert.equal(whopReceiptIdFromParams({}), undefined)
   assert.equal(whopReceiptIdFromParams({ receipt_id: 'chs_notapayment' }), undefined)
   assert.equal(whopReceiptIdFromParams({ receipt: 'pay_bad id' }), undefined)
+})
+
+test('isFreeUserGateExcludedPath hides the gate on free and checkout routes', () => {
+  assert.equal(isFreeUserGateExcludedPath('/'), true)
+  assert.equal(isFreeUserGateExcludedPath('/drills'), true)
+  assert.equal(isFreeUserGateExcludedPath('/drills/warmup'), true)
+  assert.equal(isFreeUserGateExcludedPath('/pricing'), true)
+  assert.equal(isFreeUserGateExcludedPath('/pricing/success'), true)
+  assert.equal(isFreeUserGateExcludedPath('/checkout/complete'), true)
+  assert.equal(isFreeUserGateExcludedPath('/login'), true)
+  assert.equal(isFreeUserGateExcludedPath('/signup'), true)
+  assert.equal(isFreeUserGateExcludedPath('/profile'), false)
+  assert.equal(isFreeUserGateExcludedPath('/exercises'), false)
+  assert.equal(isFreeUserGateExcludedPath('/extract/woolf-dalloway-open'), false)
+})
+
+test('shouldCapturePaywallShown fires once when both overlays mount on a gated page', () => {
+  for (const pathname of ['/profile', '/exercises', '/extract/woolf-dalloway-open']) {
+    assert.equal(shouldCapturePaywallShown('free_user_gate', pathname), true)
+    assert.equal(shouldCapturePaywallShown('post_trial_paywall', pathname), false)
+  }
+})
+
+test('shouldCapturePaywallShown still lets the post-trial paywall fire where the gate is hidden', () => {
+  for (const pathname of ['/', '/drills', '/checkout/complete', '/login', '/signup']) {
+    assert.equal(shouldCapturePaywallShown('post_trial_paywall', pathname), true)
+  }
 })
