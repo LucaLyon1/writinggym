@@ -38,12 +38,18 @@ export function isFreeUserGateExcludedPath(pathname: string | null | undefined):
  * routes such as /profile, /exercises and /extract. The gate sits on top
  * (z-index 9999 vs 1100), so only it should fire. The post-trial paywall
  * still fires on routes where the gate is hidden, such as home and drills.
+ * It must not fire for someone who already has a paid plan, or on checkout
+ * routes such as /checkout/complete, where the post-trial overlay can still
+ * mount for a moment after payment before the layout refreshes.
  * Each event keeps its existing properties (source, pathname, feature, …).
  */
 export function shouldCapturePaywallShown(
   source: PaywallSource,
   pathname: string | null | undefined,
+  options?: { isPaying?: boolean },
 ): boolean {
+  if (options?.isPaying) return false
+  if ((pathname ?? '').startsWith('/checkout')) return false
   if (source === 'post_trial_paywall' && !isFreeUserGateExcludedPath(pathname)) {
     return false
   }

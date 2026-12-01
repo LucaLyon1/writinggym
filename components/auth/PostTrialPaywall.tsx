@@ -16,6 +16,8 @@ import { paywallFeatureFromPath, shouldCapturePaywallShown } from '@/lib/paywall
 
 interface Props {
   show: boolean
+  /** True when the user already has an active or trialing paid plan. */
+  isPaying?: boolean
   /** Render the Black Friday yearly price while the offer window is open. */
   blackFriday?: boolean
 }
@@ -60,14 +62,14 @@ const FEATURES = [
   'Cancel anytime',
 ]
 
-export function PostTrialPaywall({ show, blackFriday = false }: Props) {
+export function PostTrialPaywall({ show, isPaying = false, blackFriday = false }: Props) {
   const [billing, setBilling] = useState<BillingCycle>('yearly')
   const pathname = usePathname()
   const visible = show && pathname !== '/pricing'
 
   useEffect(() => {
     if (!visible) return
-    if (!shouldCapturePaywallShown('post_trial_paywall', pathname)) return
+    if (!shouldCapturePaywallShown('post_trial_paywall', pathname, { isPaying })) return
     posthog.capture('paywall_shown', {
       source: 'post_trial_paywall',
       pathname,
@@ -75,7 +77,7 @@ export function PostTrialPaywall({ show, blackFriday = false }: Props) {
       plans_shown: ['core'],
       default_billing_cycle: 'yearly',
     })
-  }, [visible, pathname])
+  }, [visible, pathname, isPaying])
 
   // Hide on /pricing so the user can pick the Free option there.
   if (!visible) return null

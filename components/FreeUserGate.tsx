@@ -36,7 +36,7 @@ export function FreeUserGate({ isFreeUser, blackFriday = false }: FreeUserGatePr
       }
       // `paywall_shown` is the canonical funnel step; `free_user_gate_shown`
       // stays for existing insights (same dual-capture pattern as checkout).
-      if (shouldCapturePaywallShown('free_user_gate', pathname)) {
+      if (shouldCapturePaywallShown('free_user_gate', pathname, { isPaying: !isFreeUser })) {
         posthog.capture('paywall_shown', properties)
       }
       posthog.capture('free_user_gate_shown', properties)
