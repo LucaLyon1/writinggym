@@ -32,7 +32,7 @@ export interface PurchasePaymentLike {
   created_at?: string | null
   membership?: { id: string } | null
   plan?: { id: string } | null
-  promo_code?: { id: string } | null
+  promo_code?: { id: string; code?: string | null } | null
 }
 
 /** Stable RFC 4122-shaped UUID derived from a seed (so retries map to one event). */
@@ -91,6 +91,7 @@ export function buildPurchaseEvents(input: {
     billing_reason: payment.billing_reason ?? null,
     is_renewal: isRenewal,
     promo_code_id: payment.promo_code?.id ?? null,
+    promo_code: payment.promo_code?.code ?? null,
     amount: amount === null ? null : roundMoney(amount),
     currency,
     revenue: amount === null ? null : roundMoney(amount),

@@ -29,6 +29,7 @@ export function CheckoutButton({
     const checkoutProps = {
       provider: 'whop',
       plan_key: plan.key,
+      plan_id: plan.appPlanId,
       product: plan.appPlanId,
       billing_cycle: plan.billingCycle,
       source,

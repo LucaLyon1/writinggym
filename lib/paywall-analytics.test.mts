@@ -48,7 +48,16 @@ test('shouldCapturePaywallShown fires once when both overlays mount on a gated p
 })
 
 test('shouldCapturePaywallShown still lets the post-trial paywall fire where the gate is hidden', () => {
-  for (const pathname of ['/', '/drills', '/checkout/complete', '/login', '/signup']) {
+  for (const pathname of ['/', '/drills', '/login', '/signup']) {
     assert.equal(shouldCapturePaywallShown('post_trial_paywall', pathname), true)
   }
+})
+
+test('shouldCapturePaywallShown does not fire on checkout routes or for paying users', () => {
+  assert.equal(shouldCapturePaywallShown('post_trial_paywall', '/checkout/complete'), false)
+  assert.equal(shouldCapturePaywallShown('post_trial_paywall', '/checkout'), false)
+  assert.equal(shouldCapturePaywallShown('free_user_gate', '/checkout/complete'), false)
+  assert.equal(shouldCapturePaywallShown('post_trial_paywall', '/', { isPaying: true }), false)
+  assert.equal(shouldCapturePaywallShown('free_user_gate', '/profile', { isPaying: true }), false)
+  assert.equal(shouldCapturePaywallShown('post_trial_paywall', '/', { isPaying: false }), true)
 })

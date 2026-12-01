@@ -54,7 +54,7 @@ async function AuthChrome() {
       {!isAuthenticated && <FirstVisitAuthModal />}
       <AuthLinkErrorHandler isAuthenticated={isAuthenticated} />
       <FreeUserGate isFreeUser={isFreeUser} blackFriday={blackFriday} />
-      <PostTrialPaywall show={mustChooseAfterTrial} blackFriday={blackFriday} />
+      <PostTrialPaywall show={mustChooseAfterTrial} isPaying={!isFreeUser} blackFriday={blackFriday} />
       {isAuthenticated && <CrispChat />}
     </>
   )

@@ -54,9 +54,26 @@ describe('buildPurchaseEvents', () => {
     assert.equal(e.properties.currency, 'USD')
     assert.equal(e.properties.interval, 'monthly')
     assert.equal(e.properties.is_renewal, false)
+    assert.equal(e.properties.promo_code_id, null)
+    assert.equal(e.properties.promo_code, null)
     assert.deepEqual(e.properties.$set, {
       plan_tier: 'premium', billing_interval: 'monthly', subscription_status: 'active', is_paying_customer: true,
     })
+  })
+
+  test('includes the promo code string when Whop sends one', () => {
+    const [e] = buildPurchaseEvents({
+      userId: 'user-1',
+      payment: {
+        ...payment,
+        promo_code: { id: 'promo_8pmfVJuJ3fiP', code: 'BLACKFRIDAY26' },
+      },
+      appPlanId: 'premium',
+      interval: 'yearly',
+      source: 'whop_webhook',
+    })
+    assert.equal(e.properties.promo_code_id, 'promo_8pmfVJuJ3fiP')
+    assert.equal(e.properties.promo_code, 'BLACKFRIDAY26')
   })
 
   test('webhook and checkout sync produce the same uuid and timestamp (PostHog de-dupes)', () => {
