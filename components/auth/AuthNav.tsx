@@ -15,6 +15,9 @@ export function AuthNav() {
       <Link href="/playground" className="auth-nav-link">
         Playground
       </Link>
+      <Link href="/community" className="auth-nav-link">
+        Community
+      </Link>
       <Suspense fallback={null}>
         <AuthNavAccount />
       </Suspense>
