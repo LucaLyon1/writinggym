@@ -571,6 +571,35 @@ export type Database = {
           },
         ]
       }
+      whop_user_links: {
+        Row: {
+          linked_at: string
+          source: string
+          user_id: string
+          whop_user_id: string
+        }
+        Insert: {
+          linked_at?: string
+          source: string
+          user_id: string
+          whop_user_id: string
+        }
+        Update: {
+          linked_at?: string
+          source?: string
+          user_id?: string
+          whop_user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "whop_user_links_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -581,6 +610,7 @@ export type Database = {
         Returns: boolean
       }
       can_request_analysis: { Args: { p_user_id: string }; Returns: Json }
+      find_user_id_by_email: { Args: { p_email: string }; Returns: string }
       get_free_category_ids: { Args: never; Returns: string[] }
       get_user_entitlements: { Args: { p_user_id: string }; Returns: Json }
       get_user_plan: { Args: { p_user_id: string }; Returns: string }
