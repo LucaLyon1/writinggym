@@ -1,7 +1,7 @@
 'use client'
 
 import posthog from 'posthog-js'
-import { BILLING_PLANS, type BillingPlanKey } from '@/lib/billing-plans'
+import { BILLING_PLANS, getCheckoutProvider, type BillingPlanKey } from '@/lib/billing-plans'
 import { trackWhopEvent } from '@/lib/whop-pixel'
 import type { CheckoutSource } from '@/lib/paywall-analytics'
 
@@ -25,9 +25,10 @@ export function CheckoutButton({
 }: CheckoutButtonProps) {
   const handleCheckout = () => {
     const plan = BILLING_PLANS[planKey]
-    trackWhopEvent('add_to_cart', { value: plan.priceUsd, currency: 'USD' })
+    const provider = getCheckoutProvider()
+    if (provider === 'whop') trackWhopEvent('add_to_cart', { value: plan.priceUsd, currency: 'USD' })
     const checkoutProps = {
-      provider: 'whop',
+      provider,
       plan_key: plan.key,
       plan_id: plan.appPlanId,
       product: plan.appPlanId,

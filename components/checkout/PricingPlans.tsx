@@ -1,11 +1,16 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import posthog from 'posthog-js'
 import { CheckoutButton } from './CheckoutButton'
 import { WhopCheckoutModal } from './WhopCheckoutModal'
-import { BILLING_PLANS, isBillingPlanKey, type BillingPlanKey } from '@/lib/billing-plans'
+import {
+  BILLING_PLANS,
+  getCheckoutProvider,
+  isBillingPlanKey,
+  type BillingPlanKey,
+} from '@/lib/billing-plans'
 import {
   BLACK_FRIDAY_DISCOUNT_USD,
   blackFridayYearlyPriceUsd,
@@ -15,6 +20,36 @@ import {
 import type { CheckoutSource } from '@/lib/paywall-analytics'
 
 type BillingCycle = 'yearly' | 'monthly'
+
+const CHECKOUT_PROVIDER = getCheckoutProvider()
+const CHECKOUT_ERROR = 'We couldn’t start checkout just now. Please try again, or email contact@proselab.io.'
+
+/** Create a Stripe Checkout session server-side and send the buyer to it. */
+async function redirectToStripeCheckout(planKey: BillingPlanKey, source: CheckoutSource): Promise<string | null> {
+  try {
+    const res = await fetch('/api/stripe/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planKey, source }),
+    })
+    // Middleware redirects signed-out requests to /signup before the route runs.
+    if (res.redirected) {
+      const next = `/pricing?checkout=${encodeURIComponent(planKey)}`
+      window.location.assign(`/signup?next=${encodeURIComponent(next)}`)
+      return null
+    }
+    const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string; signup?: string }
+    if (res.status === 401 && data.signup) {
+      window.location.assign(data.signup)
+      return null
+    }
+    if (!res.ok || !data.url) return data.error ?? CHECKOUT_ERROR
+    window.location.assign(data.url)
+    return null
+  } catch {
+    return CHECKOUT_ERROR
+  }
+}
 
 const ACCENT_WORDS = new Set(['Core', 'Premium', 'VIP'])
 
@@ -193,6 +228,20 @@ export function PricingPlans({
   const [savingFreeChoice, setSavingFreeChoice] = useState(false)
   const [checkoutPlanKey, setCheckoutPlanKey] = useState<BillingPlanKey | null>(null)
   const [checkoutStateId, setCheckoutStateId] = useState<string | undefined>()
+  const [checkoutError, setCheckoutError] = useState<string | null>(null)
+  const stripeCheckoutStarted = useRef(false)
+
+  const startStripeCheckout = useCallback(async (planKey: BillingPlanKey) => {
+    // Guards double clicks and the dev-mode double effect run.
+    if (stripeCheckoutStarted.current) return
+    stripeCheckoutStarted.current = true
+    setCheckoutError(null)
+    const error = await redirectToStripeCheckout(planKey, source)
+    if (error) {
+      setCheckoutError(error)
+      stripeCheckoutStarted.current = false
+    }
+  }, [source])
 
   const corePlan = blackFriday && billing === 'yearly' ? BLACK_FRIDAY_CORE_YEARLY : CORE_PLANS[billing]
   const premiumPlan = blackFriday && billing === 'yearly' ? BLACK_FRIDAY_PREMIUM_YEARLY : PREMIUM_PLANS[billing]
@@ -226,6 +275,11 @@ export function PricingPlans({
       return
     }
 
+    if (CHECKOUT_PROVIDER === 'stripe') {
+      void startStripeCheckout(planKey)
+      return
+    }
+
     // PricingPlans is also reused in account gates that do not have the user's
     // email available. Preserve their server-authenticated checkout handoff.
     if (!userEmail) {
@@ -234,7 +288,7 @@ export function PricingPlans({
     }
 
     setCheckoutPlanKey(planKey)
-  }, [userEmail])
+  }, [userEmail, startStripeCheckout])
 
   const closeCheckout = useCallback(() => {
     setCheckoutPlanKey(null)
@@ -259,7 +313,10 @@ export function PricingPlans({
         return
       }
 
-      if (userEmail) {
+      if (CHECKOUT_PROVIDER === 'stripe') {
+        setBilling(requestedPlan.endsWith('monthly') ? 'monthly' : 'yearly')
+        void startStripeCheckout(requestedPlan)
+      } else if (userEmail) {
         setBilling(requestedPlan.endsWith('monthly') ? 'monthly' : 'yearly')
         setCheckoutStateId(params.get('state_id') ?? undefined)
         setCheckoutPlanKey(requestedPlan)
@@ -274,7 +331,7 @@ export function PricingPlans({
       }, 5000)
       return () => clearTimeout(timer)
     }
-  }, [userEmail])
+  }, [userEmail, startStripeCheckout])
 
   return (
     <>
@@ -292,6 +349,22 @@ export function PricingPlans({
           }}
         >
           Checkout was canceled. You can try again when you&apos;re ready.
+        </div>
+      )}
+
+      {checkoutError && (
+        <div
+          className="plans-note"
+          role="alert"
+          style={{
+            marginBottom: '1rem',
+            padding: '0.75rem 1rem',
+            background: 'var(--plans-aged)',
+            borderRadius: 'var(--radius)',
+            color: 'var(--plans-rust)',
+          }}
+        >
+          {checkoutError}
         </div>
       )}
 
@@ -431,7 +504,7 @@ export function PricingPlans({
         })}
       </section>
 
-      {checkoutPlanKey && userEmail && (
+      {CHECKOUT_PROVIDER === 'whop' && checkoutPlanKey && userEmail && (
         <WhopCheckoutModal
           email={userEmail}
           planKey={checkoutPlanKey}
