@@ -3,7 +3,7 @@ import type { Metadata } from 'next'
 import { createClient } from '@/lib/supabase/server'
 import { fetchExploreFeed } from '@/lib/explore-feed'
 import { listPublicForumPosts } from '@/lib/whop-forum'
-import { getCommunityChatChannelId } from '@/lib/whop'
+import { getCommunityChatChannelId, getDevWhopUserId } from '@/lib/whop'
 import { WhopForumPreview } from '@/components/WhopForumPreview'
 
 export const metadata: Metadata = {
@@ -50,7 +50,8 @@ export default async function CommunityPage() {
       : Promise.resolve({ data: [] }),
   ])
 
-  const canChat = Boolean(subscription.data?.external_customer_id?.startsWith('user_'))
+  const canChat =
+    Boolean(getDevWhopUserId()) || Boolean(subscription.data?.external_customer_id?.startsWith('user_'))
   const profile = profileResult.data
   const statsCompletions = statsResult.data ?? []
   const totalWordsWritten = statsCompletions.reduce((sum, c) => sum + (c.word_count ?? 0), 0)
