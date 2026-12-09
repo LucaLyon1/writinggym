@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import Stripe from 'stripe'
 import { RefreshLayoutAfterPurchase } from './RefreshLayoutAfterPurchase'
+import { CheckoutSuccessTracker } from './CheckoutSuccessTracker'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { AppFooter } from '@/components/AppFooter'
 
@@ -103,6 +104,8 @@ export default async function PricingSuccessPage({ searchParams }: SuccessPagePr
   const { session_id } = await searchParams
   let planLabel: string | null = null
   let customerEmail: string | null = null
+  let planId: string | null = null
+  let billingCycle: string | null = null
 
   if (session_id) {
     try {
@@ -110,6 +113,8 @@ export default async function PricingSuccessPage({ searchParams }: SuccessPagePr
       const product = session.metadata?.product
       const plan = product ? await resolvePlanFromProduct(product) : null
       planLabel = plan?.label ?? null
+      planId = plan?.id ?? null
+      billingCycle = session.metadata?.billing_cycle ?? null
       customerEmail = session.customer_details?.email ?? null
 
       await ensureSubscription(session, plan)
@@ -121,6 +126,9 @@ export default async function PricingSuccessPage({ searchParams }: SuccessPagePr
   return (
     <div className="plans-root">
       {session_id ? <RefreshLayoutAfterPurchase /> : null}
+      {session_id ? (
+        <CheckoutSuccessTracker sessionId={session_id} planId={planId} billingCycle={billingCycle} />
+      ) : null}
       <div className="plans-inner">
         <Link href="/" className="plans-back-link">
           ← Back to home

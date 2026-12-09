@@ -1,7 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { getPostHogClient } from '@/lib/posthog-server'
+import { captureServerEvents } from '@/lib/posthog-server'
+import {
+  asAppPlan,
+  asBillingInterval,
+  buildStripeActivationEvents,
+  buildStripeLifecycleEvent,
+  buildStripePurchaseEvents,
+  buildStripeRenewalEvents,
+  isStripeCheckoutPaid,
+} from '@/lib/billing-analytics'
 import { syncBillingContactForUser } from '@/lib/billing-contact-sync'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
@@ -101,11 +110,11 @@ export async function POST(request: NextRequest) {
         break
       }
       case 'customer.subscription.updated': {
-        await handleSubscriptionUpdated(stripeEvent.data.object as Stripe.Subscription)
+        await handleSubscriptionUpdated(stripeEvent.data.object as Stripe.Subscription, stripeEvent)
         break
       }
       case 'customer.subscription.deleted': {
-        await handleSubscriptionDeleted(stripeEvent.data.object as Stripe.Subscription)
+        await handleSubscriptionDeleted(stripeEvent.data.object as Stripe.Subscription, stripeEvent)
         break
       }
       case 'invoice.paid': {
@@ -113,7 +122,7 @@ export async function POST(request: NextRequest) {
         break
       }
       case 'invoice.payment_failed': {
-        await handleInvoicePaymentFailed(stripeEvent.data.object as Stripe.Invoice)
+        await handleInvoicePaymentFailed(stripeEvent.data.object as Stripe.Invoice, stripeEvent)
         break
       }
       default:
@@ -160,6 +169,13 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
     console.error('[webhook] SKIP: No product in session metadata')
     return
   }
+
+  // Money has been taken even if a later step fails, so record the purchase
+  // first. Best-effort: captureServerEvents never throws, and its uuid is
+  // seeded by the session id so webhook retries record one purchase.
+  const appPlanId = asAppPlan(product)
+  const interval = asBillingInterval(session.metadata?.billing_cycle)
+  await captureServerEvents(buildStripePurchaseEvents({ userId, session, appPlanId, interval }))
 
   const planId = await resolvePlanId(product)
   if (!planId) {
@@ -218,25 +234,18 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
   await syncBillingContactForUser({ userId, status: subscription.status, planId })
 
   console.log(`[webhook] Subscription saved for user ${userId}, plan ${planId}, status ${subscription.status}`)
-  const posthog = getPostHogClient()
-  const subscriptionProperties = {
-    plan_id: planId,
-    product,
-    status: subscription.status,
-    stripe_subscription_id: stripeSubscriptionId,
-    customer_email: session.customer_details?.email ?? null,
+  // Only a paid checkout activates: an async payment reports `unpaid` first and
+  // `async_payment_succeeded` re-runs this handler (same uuids, so no repeats).
+  if (isStripeCheckoutPaid(session.payment_status)) {
+    await captureServerEvents(buildStripeActivationEvents({
+      userId,
+      session,
+      appPlanId: appPlanId ?? asAppPlan(planId),
+      interval,
+      status: subscription.status,
+      stripeSubscriptionId,
+    }))
   }
-  posthog.capture({
-    distinctId: userId,
-    event: 'subscription_activated',
-    properties: subscriptionProperties,
-  })
-  posthog.capture({
-    distinctId: userId,
-    event: 'subscription_started',
-    properties: subscriptionProperties,
-  })
-  await posthog.shutdown()
 
   if (PRE_RELEASE_PRODUCTS.has(product)) {
     const { error: badgeError } = await supabaseAdmin
@@ -251,10 +260,10 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
   }
 }
 
-async function handleSubscriptionUpdated(subscription: Stripe.Subscription) {
+async function handleSubscriptionUpdated(subscription: Stripe.Subscription, stripeEvent: Stripe.Event) {
   const { data: existing } = await supabaseAdmin
     .from('subscriptions')
-    .select('id, user_id, plan_id')
+    .select('id, user_id, plan_id, cancel_at_period_end')
     .eq('stripe_subscription_id', subscription.id)
     .maybeSingle()
 
@@ -297,12 +306,24 @@ async function handleSubscriptionUpdated(subscription: Stripe.Subscription) {
     planId: planId ?? existing.plan_id ?? null,
   })
   console.log(`[webhook] Subscription updated for user ${existing.user_id}: status=${subscription.status}`)
+
+  // Cancellation intent changed (not a status change): mirror the Whop events.
+  if (existing.cancel_at_period_end !== subscription.cancel_at_period_end) {
+    await captureServerEvents([buildStripeLifecycleEvent({
+      kind: subscription.cancel_at_period_end ? 'cancel_scheduled' : 'cancel_reverted',
+      userId: existing.user_id,
+      stripeSubscriptionId: subscription.id,
+      stripeEventId: stripeEvent.id,
+      appPlanId: asAppPlan(planId ?? existing.plan_id),
+      occurredAt: stripeEvent.created,
+    })])
+  }
 }
 
-async function handleSubscriptionDeleted(subscription: Stripe.Subscription) {
+async function handleSubscriptionDeleted(subscription: Stripe.Subscription, stripeEvent: Stripe.Event) {
   const { data: existing } = await supabaseAdmin
     .from('subscriptions')
-    .select('id, user_id')
+.select('id, user_id, plan_id')
     .eq('stripe_subscription_id', subscription.id)
     .maybeSingle()
 
@@ -327,13 +348,14 @@ async function handleSubscriptionDeleted(subscription: Stripe.Subscription) {
   await syncBillingContactForUser({ userId: existing.user_id, status: 'canceled' })
 
   console.log(`[webhook] Subscription canceled for user ${existing.user_id}`)
-  const posthog = getPostHogClient()
-  posthog.capture({
-    distinctId: existing.user_id,
-    event: 'subscription_canceled',
-    properties: { stripe_subscription_id: subscription.id },
-  })
-  await posthog.shutdown()
+  await captureServerEvents([buildStripeLifecycleEvent({
+    kind: 'canceled',
+    userId: existing.user_id,
+    stripeSubscriptionId: subscription.id,
+    stripeEventId: stripeEvent.id,
+    appPlanId: asAppPlan(existing.plan_id),
+    occurredAt: stripeEvent.created,
+  })])
 }
 
 async function handleInvoicePaid(invoice: Stripe.Invoice) {
@@ -345,6 +367,23 @@ async function handleInvoicePaid(invoice: Stripe.Invoice) {
     .select('id, user_id, plan_id')
     .eq('stripe_subscription_id', stripeSubscriptionId)
     .maybeSingle()
+
+  // A renewal is revenue whether or not our row is up to date, so record it
+  // before the database work (the invoice id seeds the uuid; retries dedupe).
+  // Only `subscription_cycle` invoices count: the first invoice is already
+  // counted from the checkout session and plan changes are not new purchases.
+  // The subscription metadata copy of user_id covers a missing local row.
+  const subscriptionMetadata = invoice.parent?.subscription_details?.metadata
+  const renewalUserId = existing?.user_id ?? subscriptionMetadata?.user_id ?? null
+  if (renewalUserId) {
+    await captureServerEvents(buildStripeRenewalEvents({
+      userId: renewalUserId,
+      invoice,
+      appPlanId: asAppPlan(subscriptionMetadata?.product) ?? asAppPlan(existing?.plan_id),
+      interval: asBillingInterval(subscriptionMetadata?.billing_cycle),
+      stripeSubscriptionId,
+    }))
+  }
 
   if (!existing) {
     console.log(`[webhook] invoice.paid — no local subscription for ${stripeSubscriptionId}`)
@@ -376,13 +415,13 @@ async function handleInvoicePaid(invoice: Stripe.Invoice) {
   console.log(`[webhook] Subscription renewed for user ${existing.user_id}`)
 }
 
-async function handleInvoicePaymentFailed(invoice: Stripe.Invoice) {
+async function handleInvoicePaymentFailed(invoice: Stripe.Invoice, stripeEvent: Stripe.Event) {
   const stripeSubscriptionId = getSubscriptionIdFromInvoice(invoice)
   if (!stripeSubscriptionId) return
 
   const { data: existing } = await supabaseAdmin
     .from('subscriptions')
-    .select('id, user_id')
+    .select('id, user_id, plan_id')
     .eq('stripe_subscription_id', stripeSubscriptionId)
     .maybeSingle()
 
@@ -403,13 +442,15 @@ async function handleInvoicePaymentFailed(invoice: Stripe.Invoice) {
     console.error('[webhook] Failed to mark subscription past_due:', error)
   } else {
     console.log(`[webhook] Subscription marked past_due for user ${existing.user_id}`)
-    const posthog = getPostHogClient()
-    posthog.capture({
-      distinctId: existing.user_id,
-      event: 'invoice_payment_failed',
-      properties: { stripe_subscription_id: stripeSubscriptionId },
-    })
-    await posthog.shutdown()
+    await captureServerEvents([buildStripeLifecycleEvent({
+      kind: 'payment_failed',
+      userId: existing.user_id,
+      stripeSubscriptionId,
+      stripeEventId: stripeEvent.id,
+      appPlanId: asAppPlan(existing.plan_id),
+      invoice,
+      occurredAt: stripeEvent.created,
+    })])
   }
 }
 
