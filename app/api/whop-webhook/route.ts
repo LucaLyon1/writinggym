@@ -21,6 +21,16 @@ import {
 } from '@/lib/whop-subscription-sync'
 import { syncBillingContactForUser } from '@/lib/billing-contact-sync'
 import {
+  canWhopOverwriteSubscription,
+  findOrCreateUserForWhopMember,
+  linkWhopUser,
+} from '@/lib/whop-user-link'
+import {
+  createWhopUserLinkDeps,
+  resolveWhopMemberIdentity,
+  sendWhopWelcomeEmail,
+} from '@/lib/whop-user-link-store'
+import {
   handleWhopRefund,
   isStaleReactivation,
   REFUND_REVOKED_STATUS,
@@ -51,15 +61,108 @@ function resolveAppPlanId(event: MembershipEvent): 'core' | 'premium' | null {
   return getBillingPlanByWhopId(membership.plan.id)?.appPlanId ?? null
 }
 
+async function findUserIdForMembership(membershipId: string): Promise<string | null> {
+  const { data, error } = await supabaseAdmin
+    .from('subscriptions')
+    .select('user_id')
+    .eq('billing_provider', 'whop')
+    .eq('external_subscription_id', membershipId)
+    .maybeSingle()
+  if (error) throw error
+  return data?.user_id ?? null
+}
+
+/**
+ * Work out which ProseLab account a membership belongs to. In-app checkouts
+ * carry `supabase_user_id`; anything else (bought on the Whop store page,
+ * added by hand) is matched by Whop link or email, and a new activation with
+ * no match gets a fresh account plus a welcome email.
+ */
+async function resolveMembershipUserId(event: MembershipEvent): Promise<string | null> {
+  const membership = event.data
+  const linkDeps = createWhopUserLinkDeps(supabaseAdmin)
+  const metadataUserId = metadataString(membership.metadata, 'supabase_user_id')
+
+  if (metadataUserId) {
+    // Best effort: recording the link must never block a paying customer's sync.
+    if (membership.user?.id) {
+      try {
+        const linked = await linkWhopUser(metadataUserId, membership.user.id, linkDeps, 'checkout')
+        if (!linked) {
+          console.warn('[whop webhook] Account is already linked to a different Whop user', {
+            membershipId: membership.id,
+          })
+        }
+      } catch (error) {
+        console.error('[whop webhook] Failed to record Whop user link', error)
+      }
+    }
+    return metadataUserId
+  }
+
+  const knownUserId = await findUserIdForMembership(membership.id)
+  if (knownUserId) return knownUserId
+
+  const identity = await resolveWhopMemberIdentity(getWhopClient(), membership)
+  if (!identity) return null
+
+  if (event.type !== 'membership.activated') {
+    // Never create accounts for cancellations; only follow an existing link.
+    return linkDeps.findUserIdByWhopUserId(identity.whopUserId)
+  }
+
+  const outcome = await findOrCreateUserForWhopMember(identity, linkDeps, 'webhook')
+  if (outcome.userId === null) {
+    console.error('[whop webhook] Could not resolve an account for membership', {
+      membershipId: membership.id,
+      reason: outcome.reason,
+    })
+    return null
+  }
+  console.info('[whop webhook] Resolved membership without app metadata', {
+    membershipId: membership.id,
+    matchedBy: outcome.matchedBy,
+    linked: outcome.linked,
+  })
+  if (outcome.matchedBy === 'created' && identity.email) {
+    await sendWhopWelcomeEmail(identity.email)
+  }
+  return outcome.userId
+}
+
+/** Refuse to replace a live subscription billed by another provider (e.g. Stripe). */
+async function mayWriteWhopSubscription(userId: string, membershipId: string): Promise<boolean> {
+  const { data: existing, error } = await supabaseAdmin
+    .from('subscriptions')
+    .select('billing_provider, status')
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (error) throw error
+  if (canWhopOverwriteSubscription(existing)) return true
+  console.warn('[whop webhook] Not overwriting a live non-Whop subscription', {
+    membershipId,
+    existingProvider: existing?.billing_provider,
+    existingStatus: existing?.status,
+  })
+  return false
+}
+
 async function syncMembership(event: MembershipEvent) {
   const membership = event.data
-  const userId = metadataString(membership.metadata, 'supabase_user_id')
   const planId = resolveAppPlanId(event)
 
-  if (!userId || !planId) {
-    console.error('[whop webhook] Membership is missing app identity metadata', {
+  if (!planId) {
+    console.error('[whop webhook] Membership is for an unknown plan', {
       membershipId: membership.id,
-      userId,
+      whopPlanId: membership.plan.id,
+    })
+    return
+  }
+
+  const userId = await resolveMembershipUserId(event)
+  if (!userId) {
+    console.error('[whop webhook] Membership has no matching ProseLab account', {
+      membershipId: membership.id,
       planId,
     })
     return
@@ -98,6 +201,8 @@ async function syncMembership(event: MembershipEvent) {
     interval: getBillingPlanByWhopId(membership.plan.id)?.billingCycle ?? null,
     occurredAt: membership.updated_at ?? event.timestamp,
   }))
+
+  if (!(await mayWriteWhopSubscription(userId, membership.id))) return
 
   await syncWhopSubscription({
     userId,
@@ -200,12 +305,27 @@ async function handleSuccessfulPayment(
   const payment = event.data
   await trackSuccessfulPayment(payment)
 
-  const userId = metadataString(payment.metadata, 'supabase_user_id')
-  if (!userId || !payment.membership?.id) {
-    console.error('[whop webhook] Successful payment is missing app identity metadata', {
+  if (!payment.membership?.id) {
+    console.error('[whop webhook] Successful payment has no membership', { paymentId: payment.id })
+    return
+  }
+  // Off-app purchases have no metadata; membership.activated provisions them,
+  // so only follow links that already exist here.
+  const userId =
+    metadataString(payment.metadata, 'supabase_user_id') ??
+    (await findUserIdForMembership(payment.membership.id)) ??
+    (payment.user?.id
+      ? await createWhopUserLinkDeps(supabaseAdmin)
+          .findUserIdByWhopUserId(payment.user.id)
+          .catch((error) => {
+            console.error('[whop webhook] Whop user link lookup failed', error)
+            return null
+          })
+      : null)
+  if (!userId) {
+    console.info('[whop webhook] Payment has no linked account yet; membership.activated will provision it', {
       paymentId: payment.id,
-      membershipId: payment.membership?.id,
-      userId,
+      membershipId: payment.membership.id,
     })
     return
   }
@@ -231,6 +351,8 @@ async function handleSuccessfulPayment(
     })
     return
   }
+
+  if (!(await mayWriteWhopSubscription(userId, normalized.id))) return
 
   await syncWhopSubscription({
     userId,

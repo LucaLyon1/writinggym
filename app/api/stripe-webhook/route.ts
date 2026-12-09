@@ -184,12 +184,22 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
     ? session.customer
     : (session.customer as Stripe.Customer)?.id ?? null
 
+  const stripePriceId = subscription.items.data[0]?.price.id ?? null
   const upsertData = {
     user_id: userId,
     plan_id: planId,
     status: subscription.status,
+    // Replaces any earlier Whop row for this user, so clear its fields too.
+    billing_provider: 'stripe',
+    external_customer_id: stripeCustomerId,
+    external_subscription_id: stripeSubscriptionId,
+    external_plan_id: stripePriceId,
+    manage_url: null,
+    canceled_at: null,
+    provider_updated_at: new Date().toISOString(),
     stripe_subscription_id: stripeSubscriptionId,
     stripe_customer_id: stripeCustomerId,
+    stripe_price_id: stripePriceId,
     current_period_start: period.current_period_start,
     current_period_end: period.current_period_end,
     cancel_at_period_end: subscription.cancel_at_period_end,

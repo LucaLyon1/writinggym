@@ -9,7 +9,9 @@
     "lint": "eslint",
     "sync:loops-purchasers": "node scripts/sync-loops-purchasers.mjs",
     "test": "node --import tsx --test lib/*.test.mts hooks/*.test.mts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "admin": "tsx scripts/admin.mts",
+    "stripe:prices": "tsx scripts/stripe-ensure-prices.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",
