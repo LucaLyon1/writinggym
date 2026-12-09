@@ -43,10 +43,15 @@ async function redirectToStripeCheckout(planKey: BillingPlanKey, source: Checkou
       window.location.assign(data.signup)
       return null
     }
-    if (!res.ok || !data.url) return data.error ?? CHECKOUT_ERROR
+    if (!res.ok || !data.url) {
+      // Drop-off between checkout_started and Stripe: shows up in the funnel.
+      posthog.capture('checkout_failed', { provider: 'stripe', plan_key: planKey, source, status: res.status })
+      return data.error ?? CHECKOUT_ERROR
+    }
     window.location.assign(data.url)
     return null
   } catch {
+    posthog.capture('checkout_failed', { provider: 'stripe', plan_key: planKey, source, status: 'network_error' })
     return CHECKOUT_ERROR
   }
 }
