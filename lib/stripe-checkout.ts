@@ -34,19 +34,30 @@ export interface StripeCheckoutInput {
   /** Reuse the buyer's Stripe customer so cards and invoices stay together. */
   stripeCustomerId: string | null
   source?: string
+  /**
+   * The Whop Pixel visitor id, so the completed purchase can be reported back to
+   * Whop Ads from the webhook (lib/whop-conversions.ts). Absent when the pixel
+   * never ran — the sale is still recorded, it just can't be attributed.
+   */
+  whopVisitorId?: string | null
+  /** Page the checkout started from; carries the UTMs and ad click ids. */
+  landingUrl?: string | null
 }
 
 export function buildStripeCheckoutSession(
   input: StripeCheckoutInput
 ): Stripe.Checkout.SessionCreateParams {
   const site = input.siteUrl.replace(/\/$/, '')
-  const metadata = {
+  const metadata: Record<string, string> = {
     product: input.plan.appPlanId,
     plan_key: input.plan.key,
     billing_cycle: input.plan.billingCycle,
     user_id: input.userId,
     source: input.source ?? 'pricing_page',
   }
+  // Stripe metadata is string-only and capped, so only carry what exists.
+  if (input.whopVisitorId) metadata.whop_wuid = input.whopVisitorId.slice(0, 200)
+  if (input.landingUrl) metadata.landing_url = input.landingUrl.slice(0, 500)
 
   const params: Stripe.Checkout.SessionCreateParams = {
     mode: 'subscription',

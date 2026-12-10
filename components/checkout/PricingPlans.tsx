@@ -18,6 +18,7 @@ import {
   yearlyToMonthlyUsd,
 } from '@/lib/black-friday'
 import type { CheckoutSource } from '@/lib/paywall-analytics'
+import { getWhopVisitorId } from '@/lib/whop-visitor'
 
 type BillingCycle = 'yearly' | 'monthly'
 
@@ -27,10 +28,13 @@ const CHECKOUT_ERROR = 'We couldn’t start checkout just now. Please try again,
 /** Create a Stripe Checkout session server-side and send the buyer to it. */
 async function redirectToStripeCheckout(planKey: BillingPlanKey, source: CheckoutSource): Promise<string | null> {
   try {
+    // The Whop Pixel's visitor id, so the purchase can still be attributed to a
+    // Whop ad after payments move to Stripe. Null when the pixel never ran.
+    const whopVisitorId = getWhopVisitorId()
     const res = await fetch('/api/stripe/checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ planKey, source }),
+      body: JSON.stringify({ planKey, source, whopVisitorId, pageUrl: window.location.href }),
     })
     // Middleware redirects signed-out requests to /signup before the route runs.
     if (res.redirected) {

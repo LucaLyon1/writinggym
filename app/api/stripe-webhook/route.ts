@@ -12,6 +12,7 @@ import {
   isStripeCheckoutPaid,
 } from '@/lib/billing-analytics'
 import { syncBillingContactForUser } from '@/lib/billing-contact-sync'
+import { conversionFromCheckoutSession, sendWhopPurchaseEvent } from '@/lib/whop-conversions'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
 
@@ -245,6 +246,28 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
       status: subscription.status,
       stripeSubscriptionId,
     }))
+
+    // Report the sale to Whop Ads. Checkout is billed by Stripe, so Whop's
+    // pixel never sees the payment; without this the ad reporting goes blind.
+    // Acquisition only: renewals are not `purchase` events, so bidding stays
+    // anchored on first sales rather than inflating with repeat revenue.
+    // Best effort — a conversion report must never fail a paid webhook.
+    const conversion = conversionFromCheckoutSession(session)
+    if (conversion) {
+      if (!conversion.whopVisitorId) {
+        console.warn(
+          `[webhook] No Whop visitor id on ${session.id} — purchase will be recorded but not attributed`
+        )
+      }
+      const conversionResult = await sendWhopPurchaseEvent(conversion, { timeoutMs: 3000 })
+      if (conversionResult.status === 'failed') {
+        console.error('[webhook] Whop conversion report failed:', conversionResult.reason)
+      } else if (conversionResult.status === 'skipped' && conversionResult.reason !== 'duplicate') {
+        console.log('[webhook] Whop conversion report skipped:', conversionResult.reason)
+      } else {
+        console.log(`[webhook] Whop conversion reported for ${session.id}`)
+      }
+    }
   }
 
   if (PRE_RELEASE_PRODUCTS.has(product)) {
