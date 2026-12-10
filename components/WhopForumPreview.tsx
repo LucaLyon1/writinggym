@@ -167,8 +167,9 @@ export function WhopForumPreview({
                   canChat ? (
                     <WhopLiveChat channelId={chatChannelId} />
                   ) : (
-                    <p className={styles.lede}>
-                      Sign in with an active ProseLab plan to join General chat.
+                    <p className={`${styles.lede} ${styles.chatLocked}`}>
+                      Sign in with an active ProseLab plan to join General chat.{' '}
+                      <Link href="/pricing">See plans</Link>
                     </p>
                   )
                 )}

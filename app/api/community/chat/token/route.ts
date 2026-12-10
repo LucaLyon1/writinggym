@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { getWhopClient, WHOP_ACCOUNT_ID } from '@/lib/whop'
+import { getDevWhopUserId, getWhopClient, WHOP_ACCOUNT_ID } from '@/lib/whop'
 
 export async function POST() {
   const supabase = await createClient()
@@ -18,7 +18,7 @@ export async function POST() {
     .eq('billing_provider', 'whop')
     .maybeSingle()
 
-  const whopUserId = subscription?.external_customer_id
+  const whopUserId = getDevWhopUserId() ?? subscription?.external_customer_id
   if (!whopUserId || !whopUserId.startsWith('user_')) {
     return NextResponse.json(
       { error: 'Your Whop membership is not linked yet.' },

@@ -18,7 +18,7 @@ const NAV_LINKS: NavLink[] = [
   { href: '/', label: 'Drills', exact: true, badge: 'new' },
   { href: '/exercises', label: 'Extracts', exact: false },
   { href: '/playground', label: 'Playground', exact: false },
-  { href: '/community', label: 'Community', exact: false, badge: 'soon', disabled: true },
+  { href: '/community', label: 'Community', exact: false, badge: 'new' },
   { href: '/profile', label: 'My Profile', exact: false },
 ]
 

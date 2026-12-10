@@ -31,6 +31,17 @@ export function getCommunityChatChannelId() {
   return isProdWhopChat() ? WHOP_GENERAL_CHAT_CHANNEL_ID : WHOP_LOCAL_CHAT_CHANNEL_ID
 }
 
+/**
+ * Dev-only: chat as this Whop user (set DEV_WHOP_USER_ID in .env.local) whatever
+ * the signed-in account's billing link, so `next dev` can exercise live chat.
+ * Always null outside `next dev`.
+ */
+export function getDevWhopUserId(): string | null {
+  if (process.env.NODE_ENV !== 'development') return null
+  const id = process.env.DEV_WHOP_USER_ID
+  return id?.startsWith('user_') ? id : null
+}
+
 export async function getOrCreateSupportChannelId(whopUserId: string): Promise<string> {
   const channel = await getWhopClient().supportChannels.create({
     company_id: WHOP_ACCOUNT_ID,

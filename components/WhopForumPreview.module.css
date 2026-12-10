@@ -4,6 +4,17 @@
   font: 400 0.78rem/1.45 var(--font-body);
 }
 
+.chatLocked {
+  margin: 0;
+  padding: 1.25rem 1.5rem;
+}
+
+.chatLocked a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .back {
   margin-bottom: 0.45rem;
   border: 0;
