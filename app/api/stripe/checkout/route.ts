@@ -3,6 +3,7 @@ import Stripe from 'stripe'
 import { createClient } from '@/lib/supabase/server'
 import { BILLING_PLANS, isBillingPlanKey } from '@/lib/billing-plans'
 import { buildStripeCheckoutSession, hasLivePaidSubscription } from '@/lib/stripe-checkout'
+import { normalizeWhopVisitorId } from '@/lib/whop-visitor'
 
 /**
  * Start a Stripe Checkout for one of the in-app plans.
@@ -37,7 +38,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Billing is not configured.' }, { status: 500 })
   }
 
-  const body = (await request.json().catch(() => ({}))) as { planKey?: unknown; source?: unknown }
+  const body = (await request.json().catch(() => ({}))) as {
+    planKey?: unknown
+    source?: unknown
+    whopVisitorId?: unknown
+    pageUrl?: unknown
+  }
   if (!isBillingPlanKey(body.planKey)) {
     return NextResponse.json({ error: 'Unknown plan.' }, { status: 400 })
   }
@@ -86,6 +92,15 @@ export async function POST(request: Request) {
       email: user.email ?? null,
       stripeCustomerId: existing?.stripe_customer_id ?? null,
       source: typeof body.source === 'string' ? body.source.slice(0, 64) : undefined,
+      // Carried into session metadata so the webhook can report the purchase to
+      // Whop Ads; both are re-validated here rather than trusted from the client.
+      whopVisitorId: normalizeWhopVisitorId(
+        typeof body.whopVisitorId === 'string' ? body.whopVisitorId : null
+      ),
+      landingUrl:
+        typeof body.pageUrl === 'string' && body.pageUrl.startsWith('http')
+          ? body.pageUrl.slice(0, 500)
+          : null,
     })
     if (useManagedPayments) {
       // @ts-expect-error – managed_payments is in private preview
