@@ -15,6 +15,7 @@ const PUBLIC_PATHS = [
   '/cookies',
   '/email-verified',
   '/auth/callback',
+  '/auth/confirm',
   '/.well-known/apple-developer-merchantid-domain-association',
   '/api/whop-webhook',
   '/api/stripe-webhook',

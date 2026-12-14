@@ -1,9 +1,11 @@
 import { createClient } from '@/lib/supabase/server'
 import { isNewlyCreatedAuthUser } from '@/lib/auth-new-user'
+import { AUTH_CONFIRM_MARKER_PARAM, AUTH_CONFIRM_MARKER_VALUE } from '@/lib/auth-confirm'
 import { addContactToAudience } from '@/lib/resend'
 import { generateUsernameFromEmail } from '@/lib/username'
 import { getPostHogClient } from '@/lib/posthog-server'
 import { after, NextResponse } from 'next/server'
+import type { User } from '@supabase/supabase-js'
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url)
@@ -11,8 +13,21 @@ export async function GET(request: Request) {
   const rawNext = requestUrl.searchParams.get('next') ?? '/'
   const next = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '/'
   const fromSignup = requestUrl.searchParams.get('whop_from') === 'signup'
+  const fromConfirm =
+    requestUrl.searchParams.get(AUTH_CONFIRM_MARKER_PARAM) === AUTH_CONFIRM_MARKER_VALUE
 
   if (!code) {
+    // Email links confirmed on /auth/confirm arrive here already signed in
+    // (verifyOtp ran in the browser). Finish exactly as a code exchange would.
+    if (fromConfirm) {
+      const supabase = await createClient()
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (user) {
+        return finishSignIn(supabase, user, next, fromSignup, requestUrl.origin)
+      }
+    }
     return NextResponse.redirect(new URL(next, requestUrl.origin))
   }
 
@@ -22,7 +37,16 @@ export async function GET(request: Request) {
   if (error || !data.user) {
     return NextResponse.redirect(new URL(next, requestUrl.origin))
   }
-  const user = data.user
+  return finishSignIn(supabase, data.user, next, fromSignup, requestUrl.origin)
+}
+
+async function finishSignIn(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  user: User,
+  next: string,
+  fromSignup: boolean,
+  origin: string
+) {
   const email = user.email ?? ''
 
   // Older accounts often have no username; only a freshly created auth user
@@ -74,7 +98,7 @@ export async function GET(request: Request) {
     }
   })
 
-  const redirectUrl = new URL(next, requestUrl.origin)
+  const redirectUrl = new URL(next, origin)
   if (isNewUser) {
     redirectUrl.searchParams.set('welcome', '1')
     redirectUrl.searchParams.set('whop_registration', '1')
