@@ -1,6 +1,10 @@
 <!--
   Supabase magic-link email template.
   Paste into: Supabase Dashboard → Authentication → Email Templates → Magic Link.
+  The link goes to /auth/confirm on the app, which only verifies the token when the
+  person presses "Continue signing in". This stops email link scanners from using
+  up the one-time token before the person clicks. redirect_to carries the app's
+  emailRedirectTo so the ?next= destination survives.
   Inline styles only — email clients strip <style> blocks unreliably.
   Geist is loaded via Google Fonts; Apple Mail and Gmail-web honor it.
   Outlook desktop and Gmail mobile fall back to system sans (Helvetica/Arial).
@@ -22,7 +26,7 @@
   </p>
 
   <p style="margin: 0 0 28px;">
-    <a href="{{ .ConfirmationURL }}"
+    <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=email&amp;redirect_to={{ .RedirectTo }}"
        style="color: #b84a2e; font-weight: 600; text-decoration: underline; text-underline-offset: 3px;">
       Log in to ProseLab →
     </a>
